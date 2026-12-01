@@ -1,27 +1,29 @@
 /*
- * SAP style 8-bit computer for Tiny Tapeout work shop at the Artscience
- * Museum Singpaore on 26 November 2026.
+ * SAP-2 style 8-bit computer for Tiny Tapeout: 8-bit registers and data bus,
+ * 16-bit program counter and addresses (64 KB).
+ * Started at the Tiny Tapeout workshop at the ArtScience Museum Singapore,
+ * 26 November 2026.
  * See docs for explanation on how this works
  */
 
 `default_nettype none
 
-module tt_um_khkhiu_sap_cpu(
-  input  wire [7:0] ui_in,    
-  output wire [7:0] uo_out,   
-  input  wire [7:0] uio_in,   
-  output wire [7:0] uio_out,  
-  output wire [7:0] uio_oe,   
-  input  wire       ena,      
-  input  wire       clk,      
-  input  wire       rst_n     
+module tt_um_khkhiu_sap_cpu (
+  input  wire [7:0] ui_in,
+  output wire [7:0] uo_out,
+  input  wire [7:0] uio_in,
+  output wire [7:0] uio_out,
+  output wire [7:0] uio_oe,
+  input  wire       ena,
+  input  wire       clk,
+  input  wire       rst_n
 );
   
-  localparam [3:0] OP_NOP = 4'h0, OP_LDA = 4'h1, OP_ADD = 4'h2, OP_SUB = 4'h3,
-	 	   OP_STA = 4'h4, OP_LDI = 4'h5, OP_JMP = 4'h6, OP_JC = 4'h7,
-		   OP_JZ = 4'h8, OP_IN = 4'hD, OP_OUT = 4'hE, OP_HLT = 4'hF;
-
-  localparam [1:0] S_FETCH = 2'd0, S_EXEC = 2'd1, S_WRITE = 2'd2;
+  localparam [1:0] PH_ADDR_HI = 2'd0, PH_ADDR_LO = 2'd1, PH_DATA = 2'd2;
+ 
+  localparam [2:0] R_B = 3'b000, R_C = 3'b001, R_A = 3'b111;
+  localparam [2:0] ALU_ADD = 3'b000, ALU_SUB = 3'b010, ALU_ANA = 3'b100,
+                   ALU_XRA = 3'b101, ALU_ORA = 3'b110;
 
   reg [3:0] pc;
   reg [7:0] ir;
