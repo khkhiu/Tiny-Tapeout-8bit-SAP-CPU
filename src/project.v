@@ -162,55 +162,85 @@ module tt_um_khkhiu_sap_cpu (
  
   wire fetch = ~halted & (step == 3'd0);
 
+  // sequencer
   always @(posedge clk) begin
     if (!rst_n) begin
-      pc     <= 4'd0;
+      pc     <= 16'd0;
+      opr    <= 16'd0;
       ir     <= 8'd0;
       a      <= 8'd0;
-      c_flag <= 1'b0;
+      b      <= 8'd0;
+      c      <= 8'd0;
+      s_flag <= 1'b0;
       z_flag <= 1'b0;
       halted <= 1'b0;
-      state  <= S_FETCH;
-    end else if (!halted) begin
-      case (state)
-        S_FETCH: begin
-          ir    <= mem_rd;
-          pc    <= pc + 4'd1;
-          state <= S_EXEC;
-        end
-
-        S_EXEC: begin
-          state <= (is_store | is_out) ? S_WRITE : S_FETCH;
-          case (opcode)
-            OP_LDA: a <= mem_rd;
-            OP_ADD: begin a <= sum[7:0];  c_flag <= sum[8];  z_flag <= (sum[7:0]  == 8'd0); end
-            OP_SUB: begin a <= diff[7:0]; c_flag <= diff[8]; z_flag <= (diff[7:0] == 8'd0); end
-            OP_LDI: a <= {4'd0, operand};
-            OP_JMP: pc <= operand;
-            OP_JC:  if (c_flag) pc <= operand;
-            OP_JZ:  if (z_flag) pc <= operand;
-            OP_IN:  a <= ui_in;
-            OP_HLT: halted <= 1'b1;
-            default: ;  // NOP, STA/OUT (finish in S_WRITE), unused opcodes
-          endcase
-        end
-
-        default: begin  // S_WRITE: chip drives A onto the bus
-          state <= S_FETCH;
-        end
-      endcase
+      phase  <= PH_ADDR_HI;
+      step   <= 3'd0;
+    end else begin
+      phase <= (phase == PH_DATA) ? PH_ADDR_HI : phase + 2'd1;
+ 
+      if (phase == PH_DATA && !halted) begin
+        case (step)
+          3'd0: begin
+            ir   <= din;
+            pc   <= pc + 16'd1;
+            step <= 3'd1;
+          end
+ 
+          3'd1: begin
+            step <= 3'd0;
+            if (op_2byte | op_3byte) pc <= pc + 16'd1;
+            if (op_3byte | op_out | op_ret) begin
+              opr[7:0] <= din;
+              step     <= 3'd2;
+            end
+            if (wr_en) begin
+              case (wr_reg)
+                R_A:     a <= wr_val;
+                R_B:     b <= wr_val;
+                default: c <= wr_val;
+              endcase
+            end
+            if (flags_en) begin
+              s_flag <= alu_r[7];
+              z_flag <= (alu_r == 8'd0);
+            end
+            if (op_hlt) halted <= 1'b1;
+          end
+ 
+          3'd2: begin
+            step <= 3'd0;
+            if (op_ret) begin
+              pc <= {din, opr[7:0]};
+            end else if (!op_out) begin
+              opr[15:8] <= din;
+              pc <= jump_taken ? {din, opr[7:0]} : pc + 16'd1;
+              if (op_lda | op_sta | op_call) step <= 3'd3;
+            end
+          end
+ 
+          3'd3: begin
+            if (op_lda) a <= din;
+            step <= op_call ? 3'd4 : 3'd0;
+          end
+ 
+          default: begin   // step 4, CALL: return address saved, jump
+            pc   <= opr;
+            step <= 3'd0;
+          end
+        endcase
+      end
     end
   end
-  wire [3:0] addr = (state == S_FETCH) ? pc : operand;
-
-  assign uo_out  = {halted,
-                    (state == S_FETCH) & ~halted,
-                    in_access & is_out,
-                    in_access & is_store,
-                    addr};
-  assign uio_out = a;
-  assign uio_oe  = (state == S_WRITE) ? 8'hFF : 8'h00;
-
+ 
+  // outputs
+  wire [7:0] status = {3'b101, halted, fetch, bus_io, bus_wr, bus_rd};
+ 
+  assign uo_out  = (phase == PH_ADDR_HI) ? addr[15:8] :
+                   (phase == PH_ADDR_LO) ? addr[7:0]  : status;
+  assign uio_out = wdata;
+  assign uio_oe  = (phase == PH_DATA && bus_wr) ? 8'hFF : 8'h00;
+ 
   wire _unused = &{ena, 1'b0};
-
+ 
 endmodule
