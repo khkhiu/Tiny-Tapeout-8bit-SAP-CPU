@@ -33,20 +33,47 @@ module tt_um_khkhiu_sap_cpu (
   reg        s_flag, z_flag, halted;
   reg [1:0]  phase;
   reg [2:0]  step;// 0 = opcode fetch, 1 to 4 = the rest of the instruction
- 
   wire [7:0] din = uio_in;
 
-  wire [3:0] opcode = ir[7:4];
-  wire [3:0] operand = ir[3:0];
-  wire [7:0] mem_rd = uio_in;
-
-  wire [8:0] sum = {1'b0, a} + {1'b0, mem_rd};
-  wire [8:0] diff = {1'b0, a} + {1'b0, ~mem_rd} + 9'd1;
-
-  wire is_store = (opcode == OP_STA);
-  wire is_out = (opcode == OP_OUT);
-  wire in_access = (state == S_EXEC) | (state == S_WRITE);
-
+  // decode
+  wire [1:0] grp = ir[7:6];
+  wire [2:0] ddd = ir[5:3];
+  wire [2:0] sss = ir[2:0];
+ 
+  wire ddd_ok = (ddd == R_A) | (ddd == R_B) | (ddd == R_C);
+  wire sss_ok = (sss == R_A) | (sss == R_B) | (sss == R_C);
+  wire alu_ok = (ddd == ALU_ADD) | (ddd == ALU_SUB) | (ddd == ALU_ANA) |
+                (ddd == ALU_XRA) | (ddd == ALU_ORA);
+ 
+  wire op_mov  = (grp == 2'b01) & ddd_ok & sss_ok; 
+  wire op_mvi  = (grp == 2'b00) & (sss == 3'b110) & ddd_ok;
+  wire op_inr  = (grp == 2'b00) & (sss == 3'b100) & ddd_ok;
+  wire op_dcr  = (grp == 2'b00) & (sss == 3'b101) & ddd_ok;
+  wire op_alur = (grp == 2'b10) & alu_ok & sss_ok;
+  wire op_alui = (grp == 2'b11) & (sss == 3'b110) & alu_ok;
+ 
+  wire op_hlt  = (ir == 8'h76);
+  wire op_cma  = (ir == 8'h2F);
+  wire op_ral  = (ir == 8'h17);
+  wire op_rar  = (ir == 8'h1F);
+  wire op_lda  = (ir == 8'h3A);
+  wire op_sta  = (ir == 8'h32);
+  wire op_jmp  = (ir == 8'hC3);
+  wire op_jz   = (ir == 8'hCA);
+  wire op_jnz  = (ir == 8'hC2);
+  wire op_jm   = (ir == 8'hFA);
+  wire op_call = (ir == 8'hCD);
+  wire op_ret  = (ir == 8'hC9);
+  wire op_in   = (ir == 8'hDB);
+  wire op_out  = (ir == 8'hD3);
+ 
+  wire op_2byte = op_mvi | op_alui | op_in | op_out;
+  wire op_3byte = op_lda | op_sta | op_jmp | op_jz | op_jnz | op_jm | op_call;
+  wire jump_taken = op_jmp | (op_jz & z_flag) | (op_jnz & ~z_flag) | (op_jm & s_flag);
+ 
+  // Register file read ports: d = ir[5:3] (destination), s = ir[2:0] (source).
+  wire [7:0] reg_d = (ddd == R_A) ? a : (ddd[0] ? c : b);
+  wire [7:0] reg_s = (sss == R_A) ? a : (sss[0] ? c : b);
 
   always @(posedge clk) begin
     if (!rst_n) begin
