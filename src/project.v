@@ -75,6 +75,54 @@ module tt_um_khkhiu_sap_cpu (
   wire [7:0] reg_d = (ddd == R_A) ? a : (ddd[0] ? c : b);
   wire [7:0] reg_s = (sss == R_A) ? a : (sss[0] ? c : b);
 
+  // One shared ALU. INR/DCR reuse ADD/SUB with an operand of 1.
+  wire       incdec = op_inr | op_dcr;
+  wire [7:0] alu_x  = incdec ? reg_d : a;
+  wire [7:0] alu_y  = op_alui ? din : (op_alur ? reg_s : 8'd1);
+  wire [2:0] alu_fn = op_inr ? ALU_ADD : (op_dcr ? ALU_SUB : ddd);
+  reg  [7:0] alu_r;
+ 
+  always @(*) begin
+    case (alu_fn)
+      ALU_SUB: alu_r = alu_x - alu_y;
+      ALU_ANA: alu_r = alu_x & alu_y;
+      ALU_XRA: alu_r = alu_x ^ alu_y;
+      ALU_ORA: alu_r = alu_x | alu_y;
+      default: alu_r = alu_x + alu_y;
+    endcase
+  end
+ 
+  // Register write port, used at the end of step 1.
+  reg        wr_en, flags_en;
+  reg [2:0]  wr_reg;
+  reg [7:0]  wr_val;
+ 
+  always @(*) begin
+    wr_en    = 1'b1;
+    flags_en = 1'b0;
+    wr_reg   = R_A;
+    wr_val   = alu_r;
+    if (op_mov) begin
+      wr_reg = ddd; wr_val = reg_s;
+    end else if (op_mvi) begin
+      wr_reg = ddd; wr_val = din;
+    end else if (incdec) begin
+      wr_reg = ddd; flags_en = 1'b1;
+    end else if (op_alur | op_alui) begin
+      flags_en = 1'b1;
+    end else if (op_cma) begin
+      wr_val = ~a;
+    end else if (op_ral) begin
+      wr_val = {a[6:0], a[7]};
+    end else if (op_rar) begin
+      wr_val = {a[0], a[7:1]};
+    end else if (op_in) begin
+      wr_val = ui_in;
+    end else begin
+      wr_en = 1'b0;
+    end
+  end
+
   always @(posedge clk) begin
     if (!rst_n) begin
       pc     <= 4'd0;
