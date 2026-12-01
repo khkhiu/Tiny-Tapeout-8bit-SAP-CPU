@@ -123,6 +123,45 @@ module tt_um_khkhiu_sap_cpu (
     end
   end
 
+  // bus request
+  reg        bus_rd, bus_wr, bus_io;
+  reg [15:0] addr;
+  reg [7:0]  wdata;
+ 
+  always @(*) begin
+    bus_rd = 1'b0;
+    bus_wr = 1'b0;
+    bus_io = 1'b0;
+    addr   = pc;
+    wdata  = a;
+    if (!halted) begin
+      case (step)
+        3'd0: bus_rd = 1'b1; // opcode at PC
+        3'd1: begin
+          if (op_2byte | op_3byte) bus_rd = 1'b1; // operand at PC
+          else if (op_ret) begin bus_rd = 1'b1; addr = 16'hFFFE; end
+        end
+        3'd2: begin
+          if (op_out) begin
+            bus_wr = 1'b1; bus_io = 1'b1; addr = {8'h00, opr[7:0]};
+          end else if (op_ret) begin
+            bus_rd = 1'b1; addr = 16'hFFFF;
+          end else begin
+            bus_rd = 1'b1; // address high byte
+          end
+        end
+        3'd3: begin
+          if (op_lda) begin bus_rd = 1'b1; addr = opr; end
+          else if (op_sta) begin bus_wr = 1'b1; addr = opr; end
+          else begin bus_wr = 1'b1; addr = 16'hFFFE; wdata = pc[7:0]; end   // CALL
+        end
+        default: begin bus_wr = 1'b1; addr = 16'hFFFF; wdata = pc[15:8]; end // CALL
+      endcase
+    end
+  end
+ 
+  wire fetch = ~halted & (step == 3'd0);
+
   always @(posedge clk) begin
     if (!rst_n) begin
       pc     <= 4'd0;
