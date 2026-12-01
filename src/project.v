@@ -25,11 +25,16 @@ module tt_um_khkhiu_sap_cpu (
   localparam [2:0] ALU_ADD = 3'b000, ALU_SUB = 3'b010, ALU_ANA = 3'b100,
                    ALU_XRA = 3'b101, ALU_ORA = 3'b110;
 
-  reg [3:0] pc;
-  reg [7:0] ir;
-  reg [7:0] a;
-  reg	    c_flag, z_flag, halted;
-  reg [1:0] state;
+  // state
+  reg [15:0] pc;
+  reg [15:0] opr;// operand bytes of 2- and 3-byte instructions
+  reg [7:0]  ir;
+  reg [7:0]  a, b, c;
+  reg        s_flag, z_flag, halted;
+  reg [1:0]  phase;
+  reg [2:0]  step;// 0 = opcode fetch, 1 to 4 = the rest of the instruction
+ 
+  wire [7:0] din = uio_in;
 
   wire [3:0] opcode = ir[7:4];
   wire [3:0] operand = ir[3:0];
