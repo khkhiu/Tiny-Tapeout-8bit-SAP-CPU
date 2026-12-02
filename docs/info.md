@@ -9,49 +9,82 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-An 8-bit accumulator CPU in the style of the SAP-1 ("Simple As Possible") computer, made popular by Ben Eater's breadboard computer. The CPU is on the chip. The 16 bytes of memory are on the demo board, where the RP2040 plays the memory.
+An 8-bit CPU in the style of SAP-2, the second "Simple As Possible" computer from Malvino and Brown's *Digital Computer Electronics*. The CPU is on the chip. All 64 KB of memory is on the demo board, where the RP2040 plays the memory and steps the clock.
 
-Registers use an 8-bit accumulator `A`, a 4-bit program counter, an 8-bit instruction register, and carry (`C`) and zero (`Z`) flags. Each instruction is one byte, a 4-bit opcode followed by a 4-bit operand (an address or an immediate value).
+Compared with SAP-1 it adds a 16-bit address space, registers B and C, logic operations, rotates, conditional jumps on sign and zero, and subroutines with `CALL`/`RET`.
 
-| Opcode | Mnemonic | Operation | Cycles |
+### Registers
+
+- `A` (accumulator), `B` and `C`, all 8 bits
+- 16-bit program counter
+- `S` (sign) and `Z` (zero) flags
+
+### Instruction set
+
+Opcodes are the Intel 8080/8085 ones, as in SAP-2, so the register fields come straight from the opcode bits (B = `000`, C = `001`, A = `111`). `r`, `d` and `s` are any of A, B, C. Instructions marked ✓ set S and Z. Nothing else touches the flags.
+
+| Instruction | Bytes | Operation | Flags |
 |---|---|---|---|
-| `0x0-` | `NOP` | – | 2 |
-| `0x1a` | `LDA a` | A ← mem[a] | 2 |
-| `0x2a` | `ADD a` | A ← A + mem[a]; sets C, Z | 2 |
-| `0x3a` | `SUB a` | A ← A − mem[a]; sets C (1 = no borrow), Z | 2 |
-| `0x4a` | `STA a` | mem[a] ← A | 3 |
-| `0x5n` | `LDI n` | A ← n | 2 |
-| `0x6a` | `JMP a` | PC ← a | 2 |
-| `0x7a` | `JC a` | if C: PC ← a | 2 |
-| `0x8a` | `JZ a` | if Z: PC ← a | 2 |
-| `0xD-` | `IN` | A ← ui_in | 2 |
-| `0xE-` | `OUT` | put A on the bus with the out strobe | 3 |
-| `0xF-` | `HLT` | stop until reset | 2 |
+| `MOV d,s` | 1 | d ← s | |
+| `MVI r,n` | 2 | r ← n | |
+| `INR r` / `DCR r` | 1 | r ← r ± 1 | ✓ |
+| `ADD r` / `SUB r` | 1 | A ← A ± r | ✓ |
+| `ANA r` / `ORA r` / `XRA r` | 1 | A ← A and/or/xor r | ✓ |
+| `ADI n` / `SUI n` | 2 | A ← A ± n | ✓ |
+| `ANI n` / `ORI n` / `XRI n` | 2 | A ← A and/or/xor n | ✓ |
+| `CMA` | 1 | A ← not A | |
+| `RAL` / `RAR` | 1 | rotate A left / right (bit 7 ↔ bit 0, no carry) | |
+| `LDA addr` | 3 | A ← mem[addr] | |
+| `STA addr` | 3 | mem[addr] ← A | |
+| `JMP addr` | 3 | PC ← addr | |
+| `JZ` / `JNZ` / `JM addr` | 3 | jump if Z / not Z / S (minus) | |
+| `CALL addr` | 3 | mem[FFFEh] ← return low, mem[FFFFh] ← return high, PC ← addr | |
+| `RET` | 1 | PC ← mem[FFFFh]:mem[FFFEh] | |
+| `IN n` | 2 | A ← `ui_in` (the port number is ignored) | |
+| `OUT n` | 2 | send A to port n (an I/O write on the bus) | |
+| `NOP` | 1 | – | |
+| `HLT` | 1 | stop until reset | |
+
+As in SAP-2, `CALL` saves the return address at a fixed place, not on a stack, so subroutines can't call other subroutines. Any opcode not in the table acts as a `NOP`. `host/sap2asm.py` is an assembler for all of this.
 
 ### Memory bus
 
-- `uo[3:0]` is the address: the PC during a fetch, the operand otherwise. `uo[6]` is high during a fetch.
-- When `uo[4]` (STA) and `uo[5]` (OUT) are both low, the memory must drive `uio[7:0]` with `mem[addr]`.
-- When either strobe goes high, the memory must release `uio`. On the following cycle the chip drives `A` onto `uio` (`uio_oe = 0xFF`). The memory stores it (STA) or treats it as output (OUT). Because of that one-cycle gap, the chip and the memory never drive the bus at the same time.
-- `uo[7]` goes high when the CPU executes `HLT`.
+Each CPU step is one bus transaction of 3 clock cycles:
+
+| Phase | `uo[7:0]` | `uio[7:0]` |
+|---|---|---|
+| 0 | address bits 15–8 | not driven |
+| 1 | address bits 7–0 | not driven |
+| 2 | status | data |
+
+Status byte in phase 2:
+
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | `RD` | the memory must drive `uio` with `mem[address]`; the chip latches it at the end of the phase |
+| 1 | `WR` | the chip drives `uio`; the memory stores it at `address` |
+| 2 | `IO` | with `WR`: an `OUT` to port `address[7:0]`, not a memory write |
+| 3 | `FETCH` | this read is an opcode fetch |
+| 4 | `HALT` | the CPU has executed `HLT` |
+| 7–5 | sync | always `101`, so the host can check it is in step |
+
+A step with none of `RD`, `WR` and `HALT` is an internal step with no memory access. The chip only drives `uio` in phase 2 of a write, and the memory only in phase 2 of a read, so the two never drive the bus at the same time. After reset the chip is in phase 0. The host follows the phases in lockstep from there.
+
+Steps per instruction (×3 clock cycles): 2 for one-byte and immediate instructions, 3 for `OUT`, jumps and `RET`, 4 for `LDA`/`STA`, 5 for `CALL`.
 
 ## How to test
 
-Use the RP2040 on the demo board as the memory and the clock. Load a 16-byte program into a Python list, then step the project clock in a loop:
+Use the RP2040 on the demo board as the memory and the clock. Copy `host/demo.py` and `host/sap2asm.py` to the board and run `demo.py`. It assembles two programs and runs them, printing every `OUT`:
 
-1. Read `uo_out`. Take `addr = uo & 0xF`, `we = uo>>4 & 1`, `out = uo>>5 & 1`.
-2. If `we` and `out` are both 0, drive `uio` with `mem[addr]`. Otherwise stop driving `uio`.
-3. If the chip is driving `uio` (the cycle after a strobe rises): on `we`, store `uio` into `mem[addr]`; on `out`, print it.
-4. Pulse the clock once. Stop when `uo[7]` (halted) is high.
+1. Fibonacci: prints 0 1 1 2 3 5 … 233 and halts. Its loop counter lives at 8000h, to show the 16-bit addressing.
+2. Multiply: reads the DIP switches with `IN` and prints the value × 3, using a `CALL`ed subroutine.
 
-Fibonacci program (prints 0 1 1 2 3 5 … 233, then starts again):
+The host loop, for each step:
 
-```
-50 4E E0 51 4F E0 2E 70 4E E0 2F 70 4F 65 00 00
-```
-
-Set the DIP switches and run `IN` / `OUT` to read them.
+1. Read `uo` (address high), pulse the clock. Read `uo` (address low), pulse the clock.
+2. Read `uo` (status). If `RD`: drive `uio` with `mem[address]`. If `WR`: read `uio`, store it or treat it as an `OUT`.
+3. Pulse the clock, then stop driving `uio`.
 
 ## External hardware
 
-None beyond the demo board. The RP2040 provides the memory and the clock.
+None beyond the demo board. The RP2040 provides the memory, the clock and the output. The DIP switches are the input port.
